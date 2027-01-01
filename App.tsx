@@ -221,7 +221,7 @@ export default function App() {
         encodeURIComponent(String(ride.origin_lat) + ',' + String(ride.origin_lng)) +
         '&destination=' + encodeURIComponent(String(ride.dest_lat) + ',' + String(ride.dest_lng)),
       'Partilhado pela aplicação WIVO.'
-    ].join('\\n');
+    ].join('\n');
     try {
       await Share.share({ message, title: 'A minha viagem WIVO' });
     } catch (error: any) {
