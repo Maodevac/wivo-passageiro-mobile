@@ -12,16 +12,26 @@ Aplicação nativa Android/iOS construída com Expo e React Native. Este reposit
 3. Instale as dependências com `npm install`.
 4. Inicie com `npx expo start`.
 
-## Implementado nesta fase
+## Implementado
 - Estrutura Expo/React Native para Android e iOS.
 - Sessão Supabase persistente com AsyncStorage.
-- Entrada e criação de conta por e-mail e palavra-passe, alinhadas com o fluxo Supabase existente no WIVO Web.
+- Entrada e criação de conta por e-mail e palavra-passe.
 - Permissão de localização em primeiro plano e mapa nativo.
-- Pesquisa de endereços SIDMAP através do proxy server-side já existente em `https://wivo-passageiro.vercel.app/api/sidmap`. A chave comercial SIDMAP não é incluída na aplicação móvel.
+- Pesquisa SIDMAP pelo proxy server-side do WIVO Web, sem expor credenciais privadas.
+- Cálculo de rota por OSRM com fallback de estimativa por distância geográfica.
+- Selecção de MagnusPop, MagnusMoto e MagnusExpress.
+- Estimativa de tarifa alinhada com as regras actualmente usadas no WIVO Passageiro Web.
+- Pedido de viagem gravado na tabela `rides` com os mesmos campos base da aplicação Web.
+- Restauro de viagem activa, actualizações Realtime e consulta de segurança periódica.
+- Cancelamento do pedido enquanto ainda não existe motorista atribuído.
 
 ## EAS Build
-Perfis `development`, `preview` e `production` definidos em `eas.json`. Antes do primeiro build, executar `eas build:configure` ou associar o projecto Expo e adicionar as variáveis públicas do Supabase no ambiente EAS.
+Perfis `development`, `preview` e `production` definidos em `eas.json`. Antes do primeiro build, associar o projecto Expo e adicionar as variáveis públicas do Supabase no ambiente EAS.
 
-## Estado e limitações
-Esta é a primeira fase de migração nativa, não uma migração completa da aplicação Web. O fluxo de viagens, propostas de motoristas, tracking em tempo real, chat, recibos, segurança, notificações e restantes ecrãs ainda precisam de ser portados e testados em dispositivo. Ainda não foi executado um build Android/iOS nem um typecheck neste ambiente.
+## Ainda por migrar e validar
+- Propostas e escolha de motorista, caso o despacho passe a expor esse fluxo separadamente.
+- Posição do motorista em tempo real no mapa.
+- Chat, avaliações, recibos, carteira, agendamentos, notificações e ferramentas de segurança.
+- Testes de compilação, Android/iOS e validação funcional com contas reais.
 
+**Nota:** esta é uma migração faseada. Ainda não foi executado um build Android/iOS nem testes num dispositivo neste ambiente. A versão Web continua intacta.
