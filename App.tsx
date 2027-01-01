@@ -34,6 +34,10 @@ export default function App() {
   const [ride, setRide] = useState<any>(null);
   const [requesting, setRequesting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [driverLocation, setDriverLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [driverDetails, setDriverDetails] = useState<any>(null);
+  const [driverGpsLive, setDriverGpsLive] = useState(false);
+  const [driverEta, setDriverEta] = useState<number | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -60,9 +64,82 @@ export default function App() {
   }, [session]);
 
   useEffect(() => {
+    if (!session?.user?.id) { setRide(null); return; }
+    let alive = true;
+    getActiveRide(session.user.id).then(activeRide => {
+      if (alive && activeRide) setRide(activeRide);
+    }).catch(error => console.warn('WIVO viagem activa:', error?.message));
+    return () => { alive = false; };
+  }, [session?.user?.id]);
+
+  useEffect(() => {
     if (!ride?.id) return;
-    return subscribeToRide(ride.id, setRide);
+    return subscribeToRide(ride.id, next => setRide((current: any) =>
+      current?.id === next?.id ? { ...current, ...next } : next
+    ));
   }, [ride?.id]);
+
+  useEffect(() => {
+    if (!ride?.id || !ride?.driver_id || !['accepted','arriving','arrived','in_progress','completed'].includes(ride.status)) {
+      setDriverDetails(null);
+      return;
+    }
+    let alive = true;
+    supabase.rpc('wivo_passenger_driver_details', { p_ride_id: ride.id }).then(({ data, error }) => {
+      if (error) { console.warn('WIVO dados do motorista:', error.message); return; }
+      if (alive && data) setDriverDetails(Array.isArray(data) ? data[0] || null : data);
+    });
+    return () => { alive = false; };
+  }, [ride?.id, ride?.driver_id, ride?.status]);
+
+  useEffect(() => {
+    if (!ride?.driver_id || !['accepted','arriving','arrived','in_progress'].includes(ride.status)) {
+      setDriverLocation(null);
+      setDriverGpsLive(false);
+      return;
+    }
+    let alive = true;
+    const driverId = ride.driver_id;
+    const applyLocation = (row: any) => {
+      if (!alive || !row) return;
+      const lat = Number(row.latitude);
+      const lng = Number(row.longitude);
+      const updated = row.updated_at ? new Date(row.updated_at).getTime() : 0;
+      const age = Date.now() - updated;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || !updated || age < 0 || age > 60000) {
+        setDriverGpsLive(false);
+        return;
+      }
+      setDriverLocation({ lat, lng });
+      setDriverGpsLive(true);
+    };
+    const load = async () => {
+      const { data, error } = await supabase.from('driver_locations')
+        .select('latitude,longitude,updated_at').eq('driver_id', driverId).maybeSingle();
+      if (error) { console.warn('WIVO localização do motorista:', error.message); return; }
+      applyLocation(data);
+    };
+    load();
+    const channel = supabase.channel('mobile-passenger-driver-' + driverId)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_locations', filter: 'driver_id=eq.' + driverId },
+        payload => applyLocation(payload.new))
+      .subscribe();
+    const refresh = setInterval(load, 12000);
+    return () => { alive = false; clearInterval(refresh); supabase.removeChannel(channel); };
+  }, [ride?.driver_id, ride?.status]);
+
+  useEffect(() => {
+    if (!driverLocation || !ride) { setDriverEta(null); return; }
+    const target = ride.status === 'in_progress'
+      ? { lat: Number(ride.dest_lat), lng: Number(ride.dest_lng) }
+      : { lat: Number(ride.origin_lat), lng: Number(ride.origin_lng) };
+    const rad = (v: number) => v * Math.PI / 180;
+    const dLat = rad(target.lat - driverLocation.lat);
+    const dLng = rad(target.lng - driverLocation.lng);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(driverLocation.lat)) * Math.cos(rad(target.lat)) * Math.sin(dLng / 2) ** 2;
+    const km = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    setDriverEta(Math.max(1, Math.round(km / 26 * 60)));
+  }, [driverLocation?.lat, driverLocation?.lng, ride?.status]);
 
   const submitAuth = async () => {
     const clean = email.trim().toLowerCase();
@@ -151,6 +228,9 @@ export default function App() {
     <MapView provider={PROVIDER_DEFAULT} style={StyleSheet.absoluteFill} region={region} onRegionChangeComplete={setRegion} showsUserLocation showsMyLocationButton>
       {dest && <Marker coordinate={{ latitude: dest.lat, longitude: dest.lng }} title="Destino" description={dest.address} />}
       {route && <Polyline coordinates={route.coordinates.map(c => ({ latitude: c.lat, longitude: c.lng }))} strokeColor={GREEN} strokeWidth={5} />}
+      {ride?.origin_lat != null && <Marker coordinate={{ latitude: Number(ride.origin_lat), longitude: Number(ride.origin_lng) }} title="Ponto de recolha" pinColor="#138A55" />}
+      {ride?.dest_lat != null && <Marker coordinate={{ latitude: Number(ride.dest_lat), longitude: Number(ride.dest_lng) }} title="Destino da viagem" pinColor="#D97706" />}
+      {driverLocation && <Marker coordinate={{ latitude: driverLocation.lat, longitude: driverLocation.lng }} title="Motorista WIVO" description={driverGpsLive ? "Localização em tempo real" : "Última localização recebida"}><View style={s.driverMarker}><CarFront color="#fff" size={20} /></View></Marker>}
     </MapView>
     <View style={s.topCard}><View><Text style={s.small}>Olá, vamos viajar?</Text><Text style={s.topTitle}>Para onde vamos?</Text></View><Pressable style={s.avatar} onPress={() => Alert.alert('Conta WIVO', session.user.email || '', [{ text: 'Fechar' }, { text: 'Terminar sessão', style: 'destructive', onPress: () => supabase.auth.signOut() }])}><UserRound color="#26332D" /></Pressable></View>
     {active ? <View style={s.bottomCard}>
@@ -159,7 +239,18 @@ export default function App() {
       <View style={s.infoRow}><Text style={s.infoLabel}>Serviço</Text><Text style={s.infoValue}>{ride.category === 'moto' ? 'MagnusMoto' : ride.category === 'express' ? 'MagnusExpress' : 'MagnusPop'}</Text></View>
       <View style={s.infoRow}><Text style={s.infoLabel}>Valor estimado</Text><Text style={s.infoValue}>{Number(ride.fare_amount || 0).toLocaleString('pt-AO')} Kz</Text></View>
       <View style={s.infoRow}><Text style={s.infoLabel}>Pagamento</Text><Text style={s.infoValue}>{ride.payment_method === 'mcx' ? 'Multicaixa Express' : 'Dinheiro'}</Text></View>
-      {ride.driver_name ? <Text style={s.driver}>Motorista: {ride.driver_name}</Text> : null}
+      {(driverDetails?.driver_name || ride.driver_name) ? <View style={s.driverCard}>
+        <View style={s.driverAvatar}><UserRound color={GREEN} size={22} /></View>
+        <View style={{ flex: 1 }}>
+          <Text style={s.driverName}>{driverDetails?.driver_name || ride.driver_name}</Text>
+          <Text style={s.driverMeta}>{[driverDetails?.vehicle_model || ride.vehicle_model, driverDetails?.vehicle_color || ride.vehicle_color, driverDetails?.vehicle_plate || ride.vehicle_plate].filter(Boolean).join(' · ') || 'Motorista atribuído'}</Text>
+          {(driverDetails?.driver_rating || ride.driver_rating) ? <Text style={s.driverMeta}>★ {Number(driverDetails?.driver_rating || ride.driver_rating).toFixed(1)} · {driverDetails?.driver_total_rides || ride.driver_total_rides || 0} viagens</Text> : null}
+        </View>
+      </View> : null}
+      {ride.driver_id && <View style={s.trackingRow}>
+        <View style={[s.liveDot, driverGpsLive && s.liveDotActive]} />
+        <Text style={s.trackingText}>{driverGpsLive ? 'Motorista em directo' : 'A aguardar localização do motorista'}{driverEta ? ' · cerca de ' + driverEta + ' min' : ''}</Text>
+      </View>}
       <Pressable style={s.cancel} onPress={doCancel} disabled={cancelling}>{cancelling ? <ActivityIndicator /> : <Text style={s.cancelText}>Cancelar pedido</Text>}</Pressable>
     </View> : <View style={s.bottomCard}>
       <View style={s.searchRow}><MapPin color={GREEN} size={20} /><TextInput style={s.searchInput} placeholder="Pesquisar destino ou código SID" value={destination} onChangeText={setDestination} onSubmitEditing={searchDestination} returnKeyType="search" /><Pressable onPress={searchDestination}>{searching ? <ActivityIndicator color={GREEN} /> : <Search color="#68736D" />}</Pressable></View>
@@ -176,5 +267,5 @@ export default function App() {
 }
 
 const s=StyleSheet.create({
-  screen:{flex:1,backgroundColor:'#E8ECE8'},center:{flex:1,alignItems:'center',justifyContent:'center',gap:12,backgroundColor:'#fff'},auth:{flex:1,backgroundColor:'#F7F9F7',justifyContent:'center',padding:24},brandMark:{width:64,height:64,borderRadius:20,backgroundColor:GREEN,alignItems:'center',justifyContent:'center',alignSelf:'center',marginBottom:12},brand:{fontSize:34,fontWeight:'900',letterSpacing:3,color:'#17231D',textAlign:'center'},tagline:{fontSize:14,color:'#748078',textAlign:'center',marginTop:4,marginBottom:34},form:{backgroundColor:'#fff',borderRadius:24,padding:22,gap:14},heading:{fontSize:21,fontWeight:'800',color:'#17231D'},muted:{color:'#7B8780',fontSize:12,marginTop:3},input:{height:52,borderRadius:14,backgroundColor:'#F4F6F4',paddingHorizontal:16,color:'#18231D'},primary:{height:52,borderRadius:15,backgroundColor:GREEN,alignItems:'center',justifyContent:'center',marginTop:10},primaryText:{color:'#fff',fontSize:15,fontWeight:'800'},switchText:{color:GREEN,textAlign:'center',fontWeight:'700',padding:8},footnote:{fontSize:11,color:'#87918B',lineHeight:16},topCard:{position:'absolute',top:58,left:16,right:16,backgroundColor:'#fff',borderRadius:20,padding:16,flexDirection:'row',alignItems:'center',justifyContent:'space-between',elevation:5},small:{fontSize:12,color:'#77837C'},topTitle:{fontSize:20,fontWeight:'800',color:'#17231D',marginTop:3},avatar:{width:42,height:42,borderRadius:21,backgroundColor:'#EFF4F0',alignItems:'center',justifyContent:'center'},bottomCard:{position:'absolute',bottom:18,left:12,right:12,backgroundColor:'#fff',borderRadius:23,padding:16,elevation:8,maxHeight:'70%'},searchRow:{height:52,borderRadius:15,backgroundColor:'#F4F7F4',paddingHorizontal:12,flexDirection:'row',alignItems:'center',gap:9},searchInput:{flex:1,fontSize:14,color:'#24312A'},results:{maxHeight:160,marginTop:8},resultItem:{minHeight:48,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:'#E6EBE7',flexDirection:'row',alignItems:'center',gap:9,paddingVertical:8},resultTitle:{fontSize:12,color:'#24312A',flex:1},routeBox:{marginTop:12},routeTitle:{fontSize:17,fontWeight:'800',color:'#18251D',marginBottom:4},categoryRow:{flexDirection:'row',gap:7,marginTop:10},category:{flex:1,borderWidth:1,borderColor:'#E4EAE5',borderRadius:13,padding:8,alignItems:'center'},categoryActive:{backgroundColor:GREEN,borderColor:GREEN},categoryIcon:{marginBottom:3},categoryText:{fontSize:10,fontWeight:'700',color:'#26332D'},categoryTextActive:{color:'#fff'},price:{fontSize:11,fontWeight:'800',color:'#26332D',marginTop:4},passengers:{flexDirection:'row',alignItems:'center',gap:9,marginTop:12},passenger:{width:32,height:32,borderRadius:16,borderWidth:1,borderColor:'#DCE5DE',alignItems:'center',justifyContent:'center'},passengerActive:{backgroundColor:'#1B2B22'},passengerText:{color:'#26332D',fontWeight:'700'},passengerTextActive:{color:'#fff'},paymentRow:{flexDirection:'row',gap:8,marginTop:12},payment:{flex:1,flexDirection:'row',gap:8,alignItems:'center',justifyContent:'center',padding:10,borderRadius:12,borderWidth:1,borderColor:'#E3EAE5'},paymentActive:{backgroundColor:'#1B2B22',borderColor:'#1B2B22'},paymentText:{fontSize:12,color:'#26332D',fontWeight:'700'},paymentTextActive:{color:'#fff'},helper:{fontSize:12,color:'#87918B',marginTop:12},infoRow:{flexDirection:'row',justifyContent:'space-between',marginTop:12},infoLabel:{fontSize:12,color:'#7B8780'},infoValue:{fontSize:13,fontWeight:'800',color:'#1C2A21'},driver:{marginTop:12,color:GREEN,fontWeight:'700'},cancel:{marginTop:15,borderWidth:1,borderColor:'#F1C8C8',borderRadius:13,padding:13,alignItems:'center'},cancelText:{color:'#C34444',fontWeight:'800'}
+  screen:{flex:1,backgroundColor:'#E8ECE8'},center:{flex:1,alignItems:'center',justifyContent:'center',gap:12,backgroundColor:'#fff'},auth:{flex:1,backgroundColor:'#F7F9F7',justifyContent:'center',padding:24},brandMark:{width:64,height:64,borderRadius:20,backgroundColor:GREEN,alignItems:'center',justifyContent:'center',alignSelf:'center',marginBottom:12},brand:{fontSize:34,fontWeight:'900',letterSpacing:3,color:'#17231D',textAlign:'center'},tagline:{fontSize:14,color:'#748078',textAlign:'center',marginTop:4,marginBottom:34},form:{backgroundColor:'#fff',borderRadius:24,padding:22,gap:14},heading:{fontSize:21,fontWeight:'800',color:'#17231D'},muted:{color:'#7B8780',fontSize:12,marginTop:3},input:{height:52,borderRadius:14,backgroundColor:'#F4F6F4',paddingHorizontal:16,color:'#18231D'},primary:{height:52,borderRadius:15,backgroundColor:GREEN,alignItems:'center',justifyContent:'center',marginTop:10},primaryText:{color:'#fff',fontSize:15,fontWeight:'800'},switchText:{color:GREEN,textAlign:'center',fontWeight:'700',padding:8},footnote:{fontSize:11,color:'#87918B',lineHeight:16},topCard:{position:'absolute',top:58,left:16,right:16,backgroundColor:'#fff',borderRadius:20,padding:16,flexDirection:'row',alignItems:'center',justifyContent:'space-between',elevation:5},small:{fontSize:12,color:'#77837C'},topTitle:{fontSize:20,fontWeight:'800',color:'#17231D',marginTop:3},avatar:{width:42,height:42,borderRadius:21,backgroundColor:'#EFF4F0',alignItems:'center',justifyContent:'center'},bottomCard:{position:'absolute',bottom:18,left:12,right:12,backgroundColor:'#fff',borderRadius:23,padding:16,elevation:8,maxHeight:'70%'},searchRow:{height:52,borderRadius:15,backgroundColor:'#F4F7F4',paddingHorizontal:12,flexDirection:'row',alignItems:'center',gap:9},searchInput:{flex:1,fontSize:14,color:'#24312A'},results:{maxHeight:160,marginTop:8},resultItem:{minHeight:48,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:'#E6EBE7',flexDirection:'row',alignItems:'center',gap:9,paddingVertical:8},resultTitle:{fontSize:12,color:'#24312A',flex:1},routeBox:{marginTop:12},routeTitle:{fontSize:17,fontWeight:'800',color:'#18251D',marginBottom:4},categoryRow:{flexDirection:'row',gap:7,marginTop:10},category:{flex:1,borderWidth:1,borderColor:'#E4EAE5',borderRadius:13,padding:8,alignItems:'center'},categoryActive:{backgroundColor:GREEN,borderColor:GREEN},categoryIcon:{marginBottom:3},categoryText:{fontSize:10,fontWeight:'700',color:'#26332D'},categoryTextActive:{color:'#fff'},price:{fontSize:11,fontWeight:'800',color:'#26332D',marginTop:4},passengers:{flexDirection:'row',alignItems:'center',gap:9,marginTop:12},passenger:{width:32,height:32,borderRadius:16,borderWidth:1,borderColor:'#DCE5DE',alignItems:'center',justifyContent:'center'},passengerActive:{backgroundColor:'#1B2B22'},passengerText:{color:'#26332D',fontWeight:'700'},passengerTextActive:{color:'#fff'},paymentRow:{flexDirection:'row',gap:8,marginTop:12},payment:{flex:1,flexDirection:'row',gap:8,alignItems:'center',justifyContent:'center',padding:10,borderRadius:12,borderWidth:1,borderColor:'#E3EAE5'},paymentActive:{backgroundColor:'#1B2B22',borderColor:'#1B2B22'},paymentText:{fontSize:12,color:'#26332D',fontWeight:'700'},paymentTextActive:{color:'#fff'},helper:{fontSize:12,color:'#87918B',marginTop:12},infoRow:{flexDirection:'row',justifyContent:'space-between',marginTop:12},infoLabel:{fontSize:12,color:'#7B8780'},infoValue:{fontSize:13,fontWeight:'800',color:'#1C2A21'},driver:{marginTop:12,color:GREEN,fontWeight:'700'},driverCard:{marginTop:14,padding:11,borderRadius:14,backgroundColor:'#F3F7F4',flexDirection:'row',alignItems:'center',gap:10},driverAvatar:{width:40,height:40,borderRadius:20,backgroundColor:'#E3F0E8',alignItems:'center',justifyContent:'center'},driverName:{fontSize:13,fontWeight:'800',color:'#1C2A21'},driverMeta:{fontSize:11,color:'#718078',marginTop:3},trackingRow:{flexDirection:'row',alignItems:'center',gap:7,marginTop:11},liveDot:{width:8,height:8,borderRadius:4,backgroundColor:'#AAB4AE'},liveDotActive:{backgroundColor:'#16A05D'},trackingText:{fontSize:11,color:'#68756D'},driverMarker:{width:38,height:38,borderRadius:19,backgroundColor:GREEN,borderWidth:3,borderColor:'#fff',alignItems:'center',justifyContent:'center',elevation:5},cancel:{marginTop:15,borderWidth:1,borderColor:'#F1C8C8',borderRadius:13,padding:13,alignItems:'center'},cancelText:{color:'#C34444',fontWeight:'800'}
 });
