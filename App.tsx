@@ -41,9 +41,6 @@ export default function App() {
       if (!alive) return;
       if (error) Alert.alert('Sessão', error.message);
       setSession(data.session);
-      if (data.session?.user?.id) {
-        try { const active = await getActiveRide(data.session.user.id); if (alive && active) setRide(active); } catch {}
-      }
       setLoading(false);
     }).catch(() => { if (alive) setLoading(false); });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => setSession(next));
