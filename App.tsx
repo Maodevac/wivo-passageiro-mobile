@@ -201,31 +201,28 @@ export default function App() {
   };
 
   const shareTrip = async () => {
-    if (!ride?.id) return;
-    const driver = driverDetails?.driver_name || ride.driver_name || 'A atribuir';
-    const vehicle = [
-      driverDetails?.vehicle_model || ride.vehicle_model,
-      driverDetails?.vehicle_color || ride.vehicle_color,
-      driverDetails?.vehicle_plate || ride.vehicle_plate
-    ].filter(Boolean).join(' · ') || 'Dados da viatura ainda indisponíveis';
-    const status = ride.status === 'in_progress' ? 'Viagem em curso' :
-      ride.status === 'arrived' ? 'Motorista chegou ao ponto' : 'Motorista a caminho';
-    const message = [
-      'Estou a viajar com a WIVO.',
-      'Estado: ' + status,
-      'Motorista: ' + driver,
-      'Viatura: ' + vehicle,
-      'Recolha: ' + (ride.origin_address || 'Não disponível'),
-      'Destino: ' + (ride.dest_address || 'Não disponível'),
-      'Acompanha o percurso no mapa: https://www.google.com/maps/dir/?api=1&origin=' +
-        encodeURIComponent(String(ride.origin_lat) + ',' + String(ride.origin_lng)) +
-        '&destination=' + encodeURIComponent(String(ride.dest_lat) + ',' + String(ride.dest_lng)),
-      'Partilhado pela aplicação WIVO.'
-    ].join('\n');
+    if (!ride?.id || !session?.user?.id) return;
     try {
-      await Share.share({ message, title: 'A minha viagem WIVO' });
+      setBusy(true);
+      const { data, error } = await supabase.rpc('wivo_create_trip_share', { p_ride_id: ride.id });
+      if (error) throw error;
+      if (!data?.token) throw new Error('O WIVO não conseguiu gerar um link seguro.');
+      const trackingUrl = 'https://wivo-passageiro.vercel.app/track/' + data.token;
+      const expiresAt = data.expires_at
+        ? new Date(data.expires_at).toLocaleTimeString('pt-AO', { hour: '2-digit', minute: '2-digit' })
+        : 'daqui a 2 horas';
+      const message = [
+        'Estou a viajar com a WIVO.',
+        'Acompanha a minha viagem e a localização do motorista neste link:',
+        trackingUrl,
+        'Este link é privado e temporário. Expira às ' + expiresAt + ' ou quando for revogado.',
+        'Partilhado pela aplicação WIVO.'
+      ].join('\\n');
+      await Share.share({ message, title: 'Acompanhar a minha viagem WIVO' });
     } catch (error: any) {
-      Alert.alert('Partilha', error?.message || 'Não foi possível abrir as opções de partilha.');
+      Alert.alert('Partilha da viagem', error?.message || 'Não foi possível gerar o link de acompanhamento.');
+    } finally {
+      setBusy(false);
     }
   };
 
