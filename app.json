@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "WIVO Passageiro",
+    "slug": "wivo-passageiro-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "wivo-passageiro",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ao.wivo.passageiro"
+    },
+    "android": {
+      "package": "ao.wivo.passageiro",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ]
+    },
+    "plugins": [
+      "expo-location"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
