@@ -234,7 +234,7 @@ export default function App() {
     </MapView>
     <View style={s.topCard}><View><Text style={s.small}>Olá, vamos viajar?</Text><Text style={s.topTitle}>Para onde vamos?</Text></View><Pressable style={s.avatar} onPress={() => Alert.alert('Conta WIVO', session.user.email || '', [{ text: 'Fechar' }, { text: 'Terminar sessão', style: 'destructive', onPress: () => supabase.auth.signOut() }])}><UserRound color="#26332D" /></Pressable></View>
     {active ? <View style={s.bottomCard}>
-      <Text style={s.heading}>{ride.status === 'requested' || ride.status === 'searching' ? 'A procurar motorista…' : ride.status === 'accepted' ? 'Motorista a caminho' : ride.status === 'in_progress' ? 'Viagem em curso' : 'Estado da viagem'}</Text>
+      <Text style={s.heading}>{ride.status === 'requested' || ride.status === 'searching' ? 'A procurar motorista…' : ride.status === 'accepted' || ride.status === 'arriving' ? 'Motorista a caminho' : ride.status === 'arrived' ? 'Motorista chegou ao ponto' : ride.status === 'in_progress' ? 'Viagem em curso' : 'Estado da viagem'}</Text>
       <Text style={s.muted}>{ride.dest_address}</Text>
       <View style={s.infoRow}><Text style={s.infoLabel}>Serviço</Text><Text style={s.infoValue}>{ride.category === 'moto' ? 'MagnusMoto' : ride.category === 'express' ? 'MagnusExpress' : 'MagnusPop'}</Text></View>
       <View style={s.infoRow}><Text style={s.infoLabel}>Valor estimado</Text><Text style={s.infoValue}>{Number(ride.fare_amount || 0).toLocaleString('pt-AO')} Kz</Text></View>
@@ -251,7 +251,7 @@ export default function App() {
         <View style={[s.liveDot, driverGpsLive && s.liveDotActive]} />
         <Text style={s.trackingText}>{driverGpsLive ? 'Motorista em directo' : 'A aguardar localização do motorista'}{driverEta ? ' · cerca de ' + driverEta + ' min' : ''}</Text>
       </View>}
-      <Pressable style={s.cancel} onPress={doCancel} disabled={cancelling}>{cancelling ? <ActivityIndicator /> : <Text style={s.cancelText}>Cancelar pedido</Text>}</Pressable>
+      {!ride.driver_id && ['requested','searching'].includes(ride.status) && <Pressable style={s.cancel} onPress={doCancel} disabled={cancelling}>{cancelling ? <ActivityIndicator /> : <Text style={s.cancelText}>Cancelar pedido</Text>}</Pressable>}
     </View> : <View style={s.bottomCard}>
       <View style={s.searchRow}><MapPin color={GREEN} size={20} /><TextInput style={s.searchInput} placeholder="Pesquisar destino ou código SID" value={destination} onChangeText={setDestination} onSubmitEditing={searchDestination} returnKeyType="search" /><Pressable onPress={searchDestination}>{searching ? <ActivityIndicator color={GREEN} /> : <Search color="#68736D" />}</Pressable></View>
       {results.length > 0 && <ScrollView style={s.results} keyboardShouldPersistTaps="handled">{results.map(item => <Pressable key={item.place_id} style={s.resultItem} onPress={() => selectDestination(item)}><MapPin color={GREEN} size={17} /><Text style={s.resultTitle}>{item.display_name}</Text></Pressable>)}</ScrollView>}
