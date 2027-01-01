@@ -18,7 +18,12 @@
       ]
     },
     "plugins": [
-      "expo-location"
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Permite ao WIVO Passageiro usar a tua localização para definir o ponto de recolha e encontrar motoristas próximos."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
