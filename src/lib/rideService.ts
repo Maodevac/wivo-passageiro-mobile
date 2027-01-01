@@ -15,7 +15,8 @@ export type RideRequest = {
 
 export function calculateFare(distanceKm: number, category: RideCategory, passengers = 1) {
   const extraDistance = Math.max(0, distanceKm - 2.5);
-  const base = Math.ceil(900 + extraDistance * 190 + Math.max(0, passengers - 2) * 450);
+  const extraPassengers = category === 'pop' ? Math.max(0, passengers - 2) * 450 : 0;
+  const base = Math.ceil(900 + extraDistance * 190 + extraPassengers);
   return category === 'moto' ? Math.ceil(base * 0.7) : base;
 }
 
