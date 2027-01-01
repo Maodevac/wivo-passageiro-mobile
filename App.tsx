@@ -217,7 +217,7 @@ export default function App() {
         trackingUrl,
         'Este link é privado e temporário. Expira às ' + expiresAt + ' ou quando for revogado.',
         'Partilhado pela aplicação WIVO.'
-      ].join('\\n');
+      ].join('\n');
       await Share.share({ message, title: 'Acompanhar a minha viagem WIVO' });
     } catch (error: any) {
       Alert.alert('Partilha da viagem', error?.message || 'Não foi possível gerar o link de acompanhamento.');
